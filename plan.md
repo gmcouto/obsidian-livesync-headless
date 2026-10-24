@@ -2,7 +2,7 @@
 
 ## Context / Diagnosis (verified against live remote 2026-10-10)
 
-Remote: `homelab` DB on `obsidian-sync-...isengard.page` (CouchDB 3.4.2, RTT ~150ms).
+Remote: `homelab` DB on `redacted-sync-host.example` (CouchDB 3.4.2, RTT ~150ms).
 Database shape: 881 docs — 854 chunks (`h:` prefix), 27 notes, all plaintext
 (`type: plain`, no `e_` flags, no `syncinfo` doc, plaintext paths).
 
