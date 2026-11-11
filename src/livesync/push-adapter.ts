@@ -3,7 +3,7 @@ import {
   PREFIX_ENCRYPTED_CHUNK,
   E2EEAlgorithms,
 } from '@vrtmrz/livesync-commonlib/compat/common/types';
-import { path2id_base } from '@vrtmrz/livesync-commonlib/compat/string_and_binary/path';
+import { path2id_base, isPlainText } from '@vrtmrz/livesync-commonlib/compat/string_and_binary/path';
 import { splitPieces2V2, collectGenAll } from '@vrtmrz/livesync-commonlib/compat/string_and_binary/chunks';
 import { digestHash } from '@vrtmrz/livesync-commonlib/compat/string_and_binary/hash';
 import { encrypt as encryptHkdf } from 'octagonal-wheels/encryption/hkdf';
@@ -112,10 +112,21 @@ export class PushAdapter {
     const docId = String(await path2id_base(params.path as Parameters<typeof path2id_base>[0], obfuscate, caseInsensitive));
 
     // 1. Chunk splitting
-    const contentStr = new TextDecoder('utf-8', { fatal: false }).decode(params.bytes);
+    // Upstream compatibility (obsidian-livesync@1.0.23): file classification
+    // follows the upstream plugin — paths matching commonlib `isPlainText`
+    // (.md/.txt/.svg/.html/.csv/.css/.js/.xml/.canvas) are stored as `plain`
+    // text documents; every other file (png, pdf, binaries, ...) is stored as
+    // `newnote` (EntryTypes.NOTE_BINARY) whose chunk pieces are base64-encoded
+    // binary slices. Pushing binary bytes as UTF-8 text would corrupt them, so
+    // binary files are wrapped in an application/octet-stream Blob and chunked
+    // by the same commonlib splitter the upstream plugin uses (it base64-encodes
+    // non-text pieces automatically).
+    const isPlainTextFile = isPlainText(params.path);
+    const blob = isPlainTextFile
+      ? new Blob([new TextDecoder('utf-8', { fatal: false }).decode(params.bytes)], { type: 'text/plain' })
+      : new Blob([params.bytes as BlobPart], { type: 'application/octet-stream' });
     let pieces: string[] = [];
     if (params.bytes.byteLength > 0) {
-      const blob = new Blob([contentStr], { type: 'text/plain' });
       const genFn = await splitPieces2V2(blob, chunkSize, false, minimumChunkSize, params.path);
       pieces = await collectGenAll(genFn());
     }
@@ -218,12 +229,14 @@ export class PushAdapter {
     const noteDoc: Record<string, unknown> = {
       _id: docId,
       path: pathInDoc,
-      type: 'plain',
+      type: isPlainTextFile ? 'plain' : 'newnote',
+      datatype: isPlainTextFile ? 'plain' : 'newnote',
       size: params.bytes.byteLength,
       ctime: params.ctime ?? Date.now(),
       mtime: params.mtime ?? Date.now(),
       children: preparedChunks.map((c) => c.id),
       deleted: false,
+      eden: {},
     };
 
     if (params.baseRev) {

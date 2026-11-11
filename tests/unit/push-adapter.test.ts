@@ -96,6 +96,185 @@ describe('PushAdapter', () => {
     }
   });
 
+  it('pushes binary files as newnote documents with base64 chunks that round-trip (upstream compatibility)', async () => {
+    const remoteStore = new Map<string, CouchDbDocument>();
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(urlStr);
+      const docId = decodeURIComponent(url.pathname.split('/').pop() || '');
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (method === 'HEAD') {
+        return remoteStore.has(docId) ? new Response(null, { status: 200 }) : new Response(null, { status: 404 });
+      }
+
+      if (method === 'PUT') {
+        const body = JSON.parse(init?.body as string);
+        remoteStore.set(docId, body);
+        return new Response(JSON.stringify({ ok: true, id: docId, rev: '1-binrev' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response(null, { status: 405 });
+    });
+
+    const adapter = new PushAdapter({
+      baseUrl,
+      databaseName,
+      chunkSize: 16,
+      minimumChunkSize: 4,
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    // Non-UTF8-safe binary payload (PNG magic bytes + invalid UTF-8 sequences)
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00, 0x01, 0x80, 0x81]);
+
+    const result = await adapter.pushFile(
+      {
+        path: 'Attachments/photo.png',
+        bytes,
+        mtime: 1700000000000,
+      },
+      capability
+    );
+
+    expect(result.ok).toBe(true);
+
+    // Metadata doc must be `newnote` (EntryTypes.NOTE_BINARY), not `plain`
+    const noteDoc = remoteStore.get(result.docId)!;
+    expect(noteDoc.type).toBe('newnote');
+    expect(noteDoc.datatype).toBe('newnote');
+
+    // Chunks must be base64-encoded binary pieces (upstream decodeBinary path)
+    const children = noteDoc.children as string[];
+    expect(children.length).toBeGreaterThan(0);
+    for (const chunkId of children) {
+      const chunk = remoteStore.get(chunkId)!;
+      expect(chunk.type).toBe('leaf');
+      // Every chunk must be valid base64
+      expect(chunk.data).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+    }
+
+    // Round trip through decodeNoteLeaf (the same path the Obsidian GUI uses)
+    const decodeRes = await decodeNoteLeaf(noteDoc, {
+      fetchChunk: async (id) => remoteStore.get(id) ?? null,
+    });
+
+    expect(decodeRes.ok).toBe(true);
+    if (decodeRes.ok) {
+      expect(decodeRes.path).toBe('Attachments/photo.png');
+      expect(decodeRes.type).toBe('newnote');
+      expect(Buffer.from(decodeRes.bytes).equals(Buffer.from(bytes))).toBe(true);
+    }
+  });
+
+  it('still pushes plain text files as plain documents (upstream isPlainText classification)', async () => {
+    const remoteStore = new Map<string, CouchDbDocument>();
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(urlStr);
+      const docId = decodeURIComponent(url.pathname.split('/').pop() || '');
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (method === 'HEAD') {
+        return remoteStore.has(docId) ? new Response(null, { status: 200 }) : new Response(null, { status: 404 });
+      }
+
+      if (method === 'PUT') {
+        const body = JSON.parse(init?.body as string);
+        remoteStore.set(docId, body);
+        return new Response(JSON.stringify({ ok: true, id: docId, rev: '1-plainrev' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response(null, { status: 405 });
+    });
+
+    const adapter = new PushAdapter({
+      baseUrl,
+      databaseName,
+      chunkSize: 25,
+      minimumChunkSize: 10,
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const content = '# Note\nBody text.';
+    const bytes = new TextEncoder().encode(content);
+
+    const result = await adapter.pushFile({ path: 'Notes/note.md', bytes }, capability);
+
+    expect(result.ok).toBe(true);
+    const noteDoc = remoteStore.get(result.docId)!;
+    expect(noteDoc.type).toBe('plain');
+    expect(noteDoc.datatype).toBe('plain');
+  });
+
+  it('pushes binary files encrypted with V2 E2EE that round-trip byte-exactly', async () => {
+    const remoteStore = new Map<string, CouchDbDocument>();
+    const saltHex = 'abcdef0123456789abcdef0123456789';
+    const passphrase = 'my-secret-vault-pass';
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(urlStr);
+      const docId = decodeURIComponent(url.pathname.split('/').pop() || '');
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (method === 'HEAD') {
+        return remoteStore.has(docId) ? new Response(null, { status: 200 }) : new Response(null, { status: 404 });
+      }
+
+      if (method === 'PUT') {
+        const body = JSON.parse(init?.body as string);
+        remoteStore.set(docId, body);
+        return new Response(JSON.stringify({ ok: true, id: docId, rev: '1-binenc' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response(null, { status: 405 });
+    });
+
+    const adapter = new PushAdapter({
+      baseUrl,
+      databaseName,
+      chunkSize: 20,
+      encryptionPassphrase: passphrase,
+      pbkdf2salt: saltHex,
+      algorithm: 'v2',
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const bytes = new Uint8Array([0x00, 0x01, 0x02, 0xfd, 0xfe, 0xff, 0x80, 0x7f, 0x10, 0x20, 0x30, 0x40]);
+
+    const result = await adapter.pushFile({ path: 'Images/diagram.png', bytes }, capability);
+    expect(result.ok).toBe(true);
+
+    const noteDoc = remoteStore.get(result.docId)!;
+    expect(noteDoc.type).toBe('newnote');
+
+    const decodeRes = await decodeNoteLeaf(noteDoc, {
+      encryptionPassphrase: passphrase,
+      pbkdf2salt: saltHex,
+      algorithm: 'v2',
+      fetchChunk: async (id) => remoteStore.get(id) ?? null,
+    });
+
+    expect(decodeRes.ok).toBe(true);
+    if (decodeRes.ok) {
+      expect(decodeRes.path).toBe('Images/diagram.png');
+      expect(decodeRes.type).toBe('newnote');
+      expect(Buffer.from(decodeRes.bytes).equals(Buffer.from(bytes))).toBe(true);
+    }
+  });
+
   it('aborts note document upload if any chunk write fails (SYNC-03)', async () => {
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
