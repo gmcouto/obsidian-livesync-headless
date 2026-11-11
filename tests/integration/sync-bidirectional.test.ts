@@ -211,4 +211,70 @@ ${encryptionBlock}
     // Ensure local file was NOT overwritten
     expect(fs.readFileSync(path.join(vaultDir, 'SharedDoc.md'), 'utf8')).toBe(localDivergent);
   });
+
+  it('pushes local binary files (png) as newnote documents and pulls them back byte-exactly', async () => {
+    const dbName = 'sync-bidi-binary-push';
+    await harness.createDatabase(dbName);
+    await harness.seedLiveSyncData(dbName, { version: 12, locked: false });
+
+    // Local binary file with PNG magic bytes and non-UTF8 sequences
+    const pngBytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, // IHDR chunk header
+      0xff, 0xfe, 0x80, 0x7f, 0x00, 0x01, 0x02, 0x03, // non-UTF8-safe bytes
+    ]);
+    fs.mkdirSync(path.join(vaultDir, 'Images'), { recursive: true });
+    fs.writeFileSync(path.join(vaultDir, 'Images', 'photo.png'), pngBytes);
+
+    const configPath = writeConfigFile(dbName);
+    const armExit = await runArmCommand({ configPath, json: true });
+    expect(armExit).toBe(EXIT_CODES.SUCCESS);
+
+    // Push the binary file
+    const syncExit1 = await runSyncCommand({ configPath, dryRun: false, json: true });
+    expect(syncExit1).toBe(EXIT_CODES.SUCCESS);
+
+    // The pushed doc must be type newnote with base64 chunks
+    const { path2id_base } = await import('@vrtmrz/livesync-commonlib/compat/string_and_binary/path');
+    const expectedDocId = String(await path2id_base('Images/photo.png', false, true));
+    const creds = harness.getCredentials();
+    const docRes = await fetch(new URL(`/${dbName}/${encodeURIComponent(expectedDocId)}`, harness.getBaseUrl()).toString(), {
+      headers: {
+        Authorization: 'Basic ' + Buffer.from(`${creds.username}:${creds.password}`).toString('base64'),
+      },
+    });
+    expect(docRes.status).toBe(200);
+    const pushedDoc = (await docRes.json()) as any;
+    expect(pushedDoc.type).toBe('newnote');
+    expect(pushedDoc.datatype).toBe('newnote');
+    expect(pushedDoc.size).toBe(pngBytes.byteLength);
+    expect(Array.isArray(pushedDoc.children)).toBe(true);
+    expect(pushedDoc.children.length).toBeGreaterThan(0);
+
+    // Every child chunk must be valid base64
+    for (const chunkId of pushedDoc.children as string[]) {
+      const chunkRes = await fetch(new URL(`/${dbName}/${encodeURIComponent(chunkId)}`, harness.getBaseUrl()).toString(), {
+        headers: {
+          Authorization: 'Basic ' + Buffer.from(`${creds.username}:${creds.password}`).toString('base64'),
+        },
+      });
+      expect(chunkRes.status).toBe(200);
+      const chunk = (await chunkRes.json()) as any;
+      expect(chunk.type).toBe('leaf');
+      expect(chunk.data).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+    }
+
+    // Simulate a fresh client: wipe local vault and provenance, then pull back
+    fs.rmSync(path.join(vaultDir, 'Images'), { recursive: true, force: true });
+    const db = openDatabase(path.join(stateDir, 'state.sqlite'));
+    new ProvenanceRepository(db).deleteProvenance('Images/photo.png');
+    db.close();
+
+    const syncExit2 = await runSyncCommand({ configPath, dryRun: false, json: true });
+    expect(syncExit2).toBe(EXIT_CODES.SUCCESS);
+
+    // File must round-trip byte-exactly
+    const roundTripped = fs.readFileSync(path.join(vaultDir, 'Images', 'photo.png'));
+    expect(Buffer.from(roundTripped).equals(Buffer.from(pngBytes))).toBe(true);
+  });
 });
