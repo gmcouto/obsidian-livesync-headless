@@ -529,6 +529,7 @@ export class CouchDbTestHarness {
     dbName: string,
     options?: {
       version?: number;
+      usedFeatures?: readonly string[];
       locked?: boolean;
       pbkdf2salt?: string;
       hashAlgorithm?: string;
@@ -537,9 +538,11 @@ export class CouchDbTestHarness {
       tweakValues?: Record<string, unknown>;
     }
   ): Promise<void> {
-    // 1. Versioning doc
+    // 1. Versioning doc (generation 13+ may declare used_features,
+    // upstream commonlib 0.8.0 remoteFeatureCompatibility)
     await this.putDocument(dbName, VERSIONING_DOCID, {
       version: options?.version ?? 12,
+      ...(options?.usedFeatures ? { used_features: options.usedFeatures } : {}),
     });
 
     // 2. Milestone doc

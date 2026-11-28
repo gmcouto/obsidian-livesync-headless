@@ -10,9 +10,47 @@ export interface VaultFileEntry {
   readonly contentSha256: string;
 }
 
+export interface ScanWarning {
+  readonly path: string;
+  readonly reason: string;
+}
+
+export interface ScanResult {
+  readonly files: Map<string, VaultFileEntry>;
+  /**
+   * Upstream compatibility (obsidian-livesync@1.0.45): files that could not be
+   * read (permissions, transient I/O errors) are reported as warnings instead
+   * of being silently treated as absent — and one unreadable file no longer
+   * aborts the whole scan. Callers that require a fully successful scan should
+   * fail closed when `warnings` is non-empty.
+   */
+  readonly warnings: readonly ScanWarning[];
+}
+
 export class VaultScanner {
   async scanVault(vaultRoot: string): Promise<Map<string, VaultFileEntry>> {
+    const result = await this.scanVaultWithWarnings(vaultRoot);
+    if (result.warnings.length > 0) {
+      const first = result.warnings[0];
+      throw new Error(
+        `Vault scan failed: cannot read '${first.path}' (${first.reason}). ` +
+          `Fix file permissions or exclude the path before syncing.`
+      );
+    }
+    return result.files;
+  }
+
+  /**
+   * Scan the vault, skipping files that cannot be read and collecting them as
+   * warnings. Unreadable files are NOT treated as absent: the caller decides
+   * whether to proceed, per upstream 1.0.45 CLI behaviour ("NFC file lookups
+   * and directory scans report permission and I/O failures. Unreadable files
+   * are no longer treated as absent, and incomplete scans no longer count as
+   * successful.").
+   */
+  async scanVaultWithWarnings(vaultRoot: string): Promise<ScanResult> {
     const results = new Map<string, VaultFileEntry>();
+    const warnings: ScanWarning[] = [];
     const rootAbs = path.resolve(vaultRoot);
 
     const walk = async (currentDir: string): Promise<void> => {
@@ -20,7 +58,16 @@ export class VaultScanner {
       try {
         entries = await fs.readdir(currentDir, { withFileTypes: true });
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') {
+          return;
+        }
+        if (code === 'EACCES' || code === 'EPERM') {
+          const relDir = path.relative(rootAbs, currentDir).split(path.sep).join('/');
+          warnings.push({
+            path: relDir === '' ? '.' : relDir,
+            reason: `directory unreadable (${code})`,
+          });
           return;
         }
         throw err;
@@ -43,8 +90,24 @@ export class VaultScanner {
         if (entry.isDirectory()) {
           await walk(fullPath);
         } else if (entry.isFile()) {
-          const stat = await fs.stat(fullPath);
-          const buffer = await fs.readFile(fullPath);
+          let stat: import('node:fs').Stats;
+          let buffer: Buffer;
+          try {
+            stat = await fs.stat(fullPath);
+            buffer = await fs.readFile(fullPath);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (code === 'ENOENT') {
+              // File vanished mid-scan (editor atomic-replace race): treat as
+              // absent rather than failing the scan.
+              continue;
+            }
+            warnings.push({
+              path: relPath,
+              reason: `file unreadable (${code ?? 'unknown error'})`,
+            });
+            continue;
+          }
           const hash = crypto.createHash('sha256').update(new Uint8Array(buffer)).digest('hex');
 
           results.set(relPath, {
@@ -58,6 +121,6 @@ export class VaultScanner {
     };
 
     await walk(rootAbs);
-    return results;
+    return { files: results, warnings };
   }
 }
