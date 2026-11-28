@@ -5,6 +5,8 @@ import type { LiveSyncConfig } from '../config/schema.js';
 export const IncompatibleChanges = [
   'encrypt',
   'usePathObfuscation',
+  'idDerivationVersion',
+  'pathNormalizationVersion',
   'useDynamicIterationCount',
   'handleFilenameCaseSensitive',
 ] as const;
@@ -41,7 +43,40 @@ export const SupportedOptionalTweaks = [
   'maxAgeInEden',
   'useSegmenter',
   'tweakModified',
+  // Upstream compatibility (obsidian-livesync@1.0.52): internal file properties
+  // (Hidden File Sync / Customisation Sync metadata) may be encrypted. This
+  // client never materialises internal-metadata documents, so the flag is
+  // acknowledged but has no local effect.
+  'encryptInternalMetadata',
 ] as const;
+
+/**
+ * Feature identifiers that may appear in the remote version document's
+ * `used_features` list (generation 13+ protocol, upstream commonlib
+ * `remoteFeatureCompatibility`). Each entry is the capability this client
+ * understands and how it behaves when the remote uses it.
+ *
+ * Upstream compatibility (obsidian-livesync@1.0.52, commonlib 0.8.0):
+ * - `encrypted-internal-metadata-v1` — Hidden File Sync / Customisation Sync
+ *   property documents may be E2EE-encrypted. Those are internal-metadata
+ *   documents this client never materialises, so acknowledging is safe.
+ * - `independent-id-derivation-v1` — encrypted chunk IDs / obfuscated metadata
+ *   doc IDs derived from a saved key instead of the E2EE passphrase. This
+ *   client resolves chunk references by their document IDs from metadata, so
+ *   it is transparent here.
+ * - `nfc-path-identity-v1` — Unicode NFC path identity. Rejected unless the
+ *   local config opts in, because pull would decode to NFC storage paths
+ *   while the vault uses legacy (decomposed/NFD-agnostic) identity.
+ */
+export const SupportedRemoteFeatures = [
+  'encrypted-internal-metadata-v1',
+  'independent-id-derivation-v1',
+] as const;
+
+export const NfcPathIdentityFeature = 'nfc-path-identity-v1';
+
+/** Highest remote database generation (version-doc `version`) this client accepts. */
+export const SUPPORTED_REMOTE_GENERATION = 13;
 
 export const RECOGNIZED_TWEAK_KEYS = new Set<string>([
   ...IncompatibleChanges,
@@ -99,12 +134,46 @@ export function negotiateCompatibility(
       message: 'Database missing obsydian_livesync_version marker',
       suggestion: 'Verify the database was created and initialized by an Obsidian Self-hosted LiveSync client',
     });
-  } else if (probeResult.versionDoc.version > 12) {
+  } else if (probeResult.versionDoc.version > SUPPORTED_REMOTE_GENERATION) {
     blockers.push({
       code: 'UNSUPPORTED_REMOTE_VERSION',
-      message: `Remote database version ${probeResult.versionDoc.version} exceeds supported version 12`,
+      message: `Remote database version ${probeResult.versionDoc.version} exceeds supported version ${SUPPORTED_REMOTE_GENERATION}`,
       suggestion: 'Upgrade obsidian-livesync-headless to a release supporting this LiveSync protocol version',
     });
+  }
+
+  // 1b. Remote feature gate (generation 13+ protocol, upstream commonlib 0.8.0).
+  // A generation-13 version document may declare `used_features`; unknown
+  // identifiers mean a client feature this release cannot interpret safely.
+  // A malformed list is an invalid control document (upstream behaviour) and
+  // also fails closed.
+  const rawUsedFeatures = probeResult.versionDoc?.used_features;
+  if (Array.isArray(rawUsedFeatures) && rawUsedFeatures.length > 0) {
+    const valid = rawUsedFeatures.every(
+      (f) => typeof f === 'string' && f.length > 0
+    );
+    if (!valid) {
+      blockers.push({
+        code: 'UNSUPPORTED_REMOTE_VERSION',
+        message: 'Remote database version document carries a malformed used_features list',
+        suggestion: 'The remote was written by an incompatible client; verify the database contents',
+      });
+    } else {
+      const usedFeatures = rawUsedFeatures as readonly string[];
+      const localNfcIdentity = false; // This client implements legacy path identity only.
+      const unknownFeatures = usedFeatures.filter(
+        (f) =>
+          !((SupportedRemoteFeatures as readonly string[]).includes(f) ||
+            (f === NfcPathIdentityFeature && localNfcIdentity))
+      );
+      for (const feature of unknownFeatures) {
+        blockers.push({
+          code: 'UNSUPPORTED_REMOTE_FEATURE',
+          message: `Remote database uses unsupported feature '${feature}'`,
+          suggestion: 'Upgrade obsidian-livesync-headless to a release supporting this LiveSync feature',
+        });
+      }
+    }
   }
 
   // 2. Milestone Gate (CONF-05)
@@ -145,6 +214,20 @@ export function negotiateCompatibility(
             suggestion: 'Match encryption configuration in your YAML config with remote database settings',
           });
         }
+        } else if (
+        (key === 'idDerivationVersion' || key === 'pathNormalizationVersion') &&
+        remoteVal !== 0
+      ) {
+        // Upstream compatibility (obsidian-livesync@1.0.52): independent ID
+        // derivation and NFC path identity change how document IDs are derived
+        // from paths. This client implements only legacy identity (version 0);
+        // pushing under legacy-derived IDs to such a remote would create
+        // duplicate documents, so fail closed instead of adopting.
+        blockers.push({
+          code: 'INCOMPATIBLE_TWEAK',
+          message: `Incompatible difference for '${key}': remote=${String(remoteVal)}, local=0`,
+          suggestion: `This client supports only legacy identity (version 0). Rebuild the remote from a legacy client or upgrade obsidian-livesync-headless to support '${key}'`,
+        });
       } else {
         // Adopt remote-incompatible tweaks for pull decode (path/case/dynamic-iteration).
         adoptedTweaks[key] = remoteVal;

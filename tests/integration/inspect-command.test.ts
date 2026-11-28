@@ -222,11 +222,59 @@ encryption:
     expect(report.blockers.some((b: any) => b.code === 'AUTHENTICATION_REQUIRED')).toBe(true);
   });
 
-  it('rejects future protocol version > 12 (Exit 3)', async () => {
-    const dbName = 'future-ver-vault';
+  it('accepts supported protocol generation 13 from a recent upstream client', async () => {
+    const dbName = 'gen13-vault';
     await harness.createDatabase(dbName);
     await harness.seedLiveSyncData(dbName, {
       version: 13,
+      usedFeatures: ['encrypted-internal-metadata-v1', 'independent-id-derivation-v1'],
+      locked: false,
+    });
+
+    const configPath = writeConfigFile(dbName);
+    let output = '';
+    const exitCode = await runInspectCommand({
+      configPath,
+      json: true,
+      stdout: (msg) => {
+        output += msg;
+      },
+    });
+
+    expect(exitCode).toBe(EXIT_CODES.SUCCESS);
+    const report = JSON.parse(output.trim());
+    expect(report.outcome).toBe(OutcomeCategory.SUCCESS);
+  });
+
+  it('rejects remote with unknown used_features (Exit 3)', async () => {
+    const dbName = 'unknown-feature-vault';
+    await harness.createDatabase(dbName);
+    await harness.seedLiveSyncData(dbName, {
+      version: 13,
+      usedFeatures: ['some-future-feature-v2'],
+      locked: false,
+    });
+
+    const configPath = writeConfigFile(dbName);
+    let output = '';
+    const exitCode = await runInspectCommand({
+      configPath,
+      json: true,
+      stdout: (msg) => {
+        output += msg;
+      },
+    });
+
+    expect(exitCode).toBe(EXIT_CODES.INCOMPATIBLE);
+    const report = JSON.parse(output.trim());
+    expect(report.blockers.some((b: any) => b.code === 'UNSUPPORTED_REMOTE_FEATURE')).toBe(true);
+  });
+
+  it('rejects future protocol version > 13 (Exit 3)', async () => {
+    const dbName = 'future-ver-vault';
+    await harness.createDatabase(dbName);
+    await harness.seedLiveSyncData(dbName, {
+      version: 14,
       locked: false,
     });
 

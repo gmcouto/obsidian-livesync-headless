@@ -65,19 +65,163 @@ describe('LiveSync Compatibility Negotiation', () => {
     expect(result.negotiatedSettingsHash).toHaveLength(64);
   });
 
-  it('rejects version > 12 with UNSUPPORTED_REMOTE_VERSION blocker', () => {
+  it('accepts generation-13 remote with known used_features', () => {
+    const probe: RemoteProbeResult = {
+      ...baseProbeResult,
+      versionDoc: {
+        _id: 'obsydian_livesync_version',
+        _rev: '2-v',
+        version: 13,
+        used_features: ['encrypted-internal-metadata-v1', 'independent-id-derivation-v1'],
+      },
+    };
+
+    const result = negotiateCompatibility(probe, localConfig);
+    expect(result.admitted).toBe(true);
+    expect(result.blockers).toHaveLength(0);
+  });
+
+  it('accepts generation-13 remote with no used_features list', () => {
+    const probe: RemoteProbeResult = {
+      ...baseProbeResult,
+      versionDoc: {
+        _id: 'obsydian_livesync_version',
+        _rev: '2-v',
+        version: 13,
+      },
+    };
+
+    const result = negotiateCompatibility(probe, localConfig);
+    expect(result.admitted).toBe(true);
+    expect(result.blockers).toHaveLength(0);
+  });
+
+  it('rejects generation-13 remote with unknown used_features', () => {
+    const probe: RemoteProbeResult = {
+      ...baseProbeResult,
+      versionDoc: {
+        _id: 'obsydian_livesync_version',
+        _rev: '2-v',
+        version: 13,
+        used_features: ['some-future-feature-v1'],
+      },
+    };
+
+    const result = negotiateCompatibility(probe, localConfig);
+    expect(result.admitted).toBe(false);
+    expect(result.blockers.some((b) => b.code === 'UNSUPPORTED_REMOTE_FEATURE')).toBe(true);
+  });
+
+  it('rejects NFC path identity feature without local opt-in', () => {
+    const probe: RemoteProbeResult = {
+      ...baseProbeResult,
+      versionDoc: {
+        _id: 'obsydian_livesync_version',
+        _rev: '2-v',
+        version: 13,
+        used_features: ['nfc-path-identity-v1'],
+      },
+    };
+
+    const result = negotiateCompatibility(probe, localConfig);
+    expect(result.admitted).toBe(false);
+    expect(result.blockers.some((b) => b.code === 'UNSUPPORTED_REMOTE_FEATURE')).toBe(true);
+  });
+
+  it('rejects generation-13 remote with malformed used_features payload', () => {
+    const probe: RemoteProbeResult = {
+      ...baseProbeResult,
+      versionDoc: {
+        _id: 'obsydian_livesync_version',
+        _rev: '2-v',
+        version: 13,
+        // Generation 13 must carry a well-formed feature list.
+        used_features: [42, null] as unknown as readonly unknown[],
+      },
+    };
+
+    const result = negotiateCompatibility(probe, localConfig);
+    expect(result.admitted).toBe(false);
+    expect(
+      result.blockers.some(
+        (b) =>
+          b.code === 'UNSUPPORTED_REMOTE_VERSION' || b.code === 'UNSUPPORTED_REMOTE_FEATURE'
+      )
+    ).toBe(true);
+  });
+
+  it('rejects version > 13 with UNSUPPORTED_REMOTE_VERSION blocker', () => {
     const probe: RemoteProbeResult = {
       ...baseProbeResult,
       versionDoc: {
         _id: 'obsydian_livesync_version',
         _rev: '1-v',
-        version: 13,
+        version: 14,
       },
     };
 
     const result = negotiateCompatibility(probe, localConfig);
     expect(result.admitted).toBe(false);
     expect(result.blockers.some((b) => b.code === 'UNSUPPORTED_REMOTE_VERSION')).toBe(true);
+  });
+
+  it('rejects non-legacy idDerivationVersion tweak with INCOMPATIBLE_TWEAK blocker', () => {
+    const probe: RemoteProbeResult = {
+      ...baseProbeResult,
+      milestoneDoc: {
+        ...baseProbeResult.milestoneDoc!,
+        tweak_values: {
+          PREFERRED: {
+            idDerivationVersion: 1,
+          },
+        },
+      },
+    };
+
+    const result = negotiateCompatibility(probe, localConfig);
+    expect(result.admitted).toBe(false);
+    expect(result.blockers.some((b) => b.code === 'INCOMPATIBLE_TWEAK')).toBe(true);
+  });
+
+  it('rejects non-legacy pathNormalizationVersion tweak with INCOMPATIBLE_TWEAK blocker', () => {
+    const probe: RemoteProbeResult = {
+      ...baseProbeResult,
+      milestoneDoc: {
+        ...baseProbeResult.milestoneDoc!,
+        tweak_values: {
+          PREFERRED: {
+            pathNormalizationVersion: 1,
+          },
+        },
+      },
+    };
+
+    const result = negotiateCompatibility(probe, localConfig);
+    expect(result.admitted).toBe(false);
+    expect(result.blockers.some((b) => b.code === 'INCOMPATIBLE_TWEAK')).toBe(true);
+  });
+
+  it('adopts legacy (version 0) identity tweaks without blockers', () => {
+    const probe: RemoteProbeResult = {
+      ...baseProbeResult,
+      milestoneDoc: {
+        ...baseProbeResult.milestoneDoc!,
+        tweak_values: {
+          PREFERRED: {
+            idDerivationVersion: 0,
+            pathNormalizationVersion: 0,
+            encryptInternalMetadata: true,
+          },
+        },
+      },
+    };
+
+    const result = negotiateCompatibility(probe, localConfig);
+    expect(result.admitted).toBe(true);
+    expect(result.blockers).toHaveLength(0);
+    expect(result.adoptedTweaks.idDerivationVersion).toBe(0);
+    expect(result.adoptedTweaks.pathNormalizationVersion).toBe(0);
+    expect(result.adoptedTweaks.encryptInternalMetadata).toBe(true);
   });
 
   it('rejects missing version document with VERSION_DOC_MISSING blocker', () => {

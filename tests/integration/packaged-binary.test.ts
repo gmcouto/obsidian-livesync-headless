@@ -67,7 +67,7 @@ describe('Standalone SEA Packaged Binary Integration', () => {
     expect(res.error).toBeUndefined();
     expect(res.status).toBe(0);
     expect(res.stdout).toContain('OBSIDIAN LIVESYNC HEADLESS — BUILD & COMPATIBILITY IDENTITY');
-    expect(res.stdout).toContain('LiveSync Compatibility:   1.0.23');
+    expect(res.stdout).toContain('LiveSync Compatibility:   1.0.52');
     expect(res.stdout).toContain('Commonlib Version:        0.1.21');
     expect(res.stdout).toContain('Target CouchDB:           3.5.2');
     expect(res.stdout).toContain('SEA=true');
@@ -90,8 +90,8 @@ describe('Standalone SEA Packaged Binary Integration', () => {
     const parsed = JSON.parse(res.stdout.trim());
     expect(parsed.type).toBe('version_identity');
     expect(parsed.name).toBe('obsidian-livesync-headless');
-    expect(parsed.version).toBe('0.6.0');
-    expect(parsed.liveSyncCompatibility).toBe('1.0.23');
+    expect(parsed.version).toBe('0.7.0');
+    expect(parsed.liveSyncCompatibility).toBe('1.0.52');
     expect(parsed.commonlibVersion).toBe('0.1.21');
     expect(parsed.targetCouchDbVersion).toBe('3.5.2');
     expect(parsed.dependencyOverrides['pouchdb-core'].uuid).toBe('11.1.1');

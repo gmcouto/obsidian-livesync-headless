@@ -19,6 +19,12 @@ export interface RemoteProbeResult {
     readonly _id: string;
     readonly _rev: string;
     readonly version: number;
+    /**
+     * Upstream compatibility (obsidian-livesync@1.0.52, commonlib 0.8.0):
+     * generation-13+ version documents may declare the feature identifiers in
+     * use on the remote. Absent on generation ≤ 12 databases.
+     */
+    readonly used_features?: readonly unknown[];
   } | null;
   readonly milestoneDoc: {
     readonly _id: string;
@@ -188,6 +194,7 @@ export async function probeRemoteDatabase(
     _id: string;
     _rev: string;
     version: number;
+    used_features?: readonly unknown[];
   }>(guardedFetch, baseUrl, databaseName, VERSIONING_DOCID, authHeader);
 
   const milestoneDoc = await fetchDocumentIfExists<{

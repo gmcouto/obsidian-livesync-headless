@@ -65,4 +65,73 @@ describe('VaultScanner', () => {
     expect(files.has('.trash/Deleted.md')).toBe(false);
     expect(files.has('.DS_Store')).toBe(false);
   });
+
+  describe('scanVaultWithWarnings (upstream 1.0.45 compatibility)', () => {
+    it('reports unreadable files as warnings instead of treating them as absent', async () => {
+      await fs.writeFile(path.join(tempDir, 'Readable.md'), 'readable');
+      const lockedPath = path.join(tempDir, 'Locked.md');
+      await fs.writeFile(lockedPath, 'secret');
+      await fs.chmod(lockedPath, 0o000);
+
+      try {
+        const result = await scanner.scanVaultWithWarnings(tempDir);
+
+        // The readable file is still found; the unreadable one is not silently
+        // missing — it is reported.
+        expect(result.files.has('Readable.md')).toBe(true);
+        expect(result.files.has('Locked.md')).toBe(false);
+        expect(result.warnings.length).toBe(1);
+        expect(result.warnings[0].path).toBe('Locked.md');
+        expect(result.warnings[0].reason).toMatch(/unreadable|permission/i);
+      } finally {
+        await fs.chmod(lockedPath, 0o644);
+      }
+    });
+
+    it('continues scanning other files when one file is unreadable', async () => {
+      const lockedPath = path.join(tempDir, 'Locked.md');
+      await fs.writeFile(lockedPath, 'secret');
+      await fs.chmod(lockedPath, 0o000);
+
+      await fs.mkdir(path.join(tempDir, 'Sub'), { recursive: true });
+      await fs.writeFile(path.join(tempDir, 'Sub/After.md'), 'after locked');
+
+      try {
+        const result = await scanner.scanVaultWithWarnings(tempDir);
+        expect(result.files.size).toBe(1);
+        expect(result.files.has('Sub/After.md')).toBe(true);
+      } finally {
+        await fs.chmod(lockedPath, 0o644);
+      }
+    });
+
+    it('scanVault throws (fails closed) when warnings are present', async () => {
+      const lockedPath = path.join(tempDir, 'Locked.md');
+      await fs.writeFile(lockedPath, 'secret');
+      await fs.chmod(lockedPath, 0o000);
+
+      try {
+        await expect(scanner.scanVault(tempDir)).rejects.toThrow(/Locked\.md/);
+      } finally {
+        await fs.chmod(lockedPath, 0o644);
+      }
+    });
+
+    it('reports unreadable directories as warnings without aborting the scan', async () => {
+      const lockedDir = path.join(tempDir, 'LockedDir');
+      await fs.mkdir(lockedDir, { recursive: true });
+      await fs.writeFile(path.join(lockedDir, 'Hidden.md'), 'hidden');
+      await fs.chmod(lockedDir, 0o000);
+
+      await fs.writeFile(path.join(tempDir, 'Top.md'), 'top');
+
+      try {
+        const result = await scanner.scanVaultWithWarnings(tempDir);
+        expect(result.files.has('Top.md')).toBe(true);
+        expect(result.warnings.some((w) => w.path === 'LockedDir')).toBe(true);
+      } finally {
+        await fs.chmod(lockedDir, 0o755);
+      }
+    });
+  });
 });

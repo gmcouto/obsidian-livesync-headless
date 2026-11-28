@@ -112,7 +112,7 @@ export class PushAdapter {
     const docId = String(await path2id_base(params.path as Parameters<typeof path2id_base>[0], obfuscate, caseInsensitive));
 
     // 1. Chunk splitting
-    // Upstream compatibility (obsidian-livesync@1.0.23): file classification
+    // Upstream compatibility (obsidian-livesync@1.0.52): file classification
     // follows the upstream plugin — paths matching commonlib `isPlainText`
     // (.md/.txt/.svg/.html/.csv/.css/.js/.xml/.canvas) are stored as `plain`
     // text documents; every other file (png, pdf, binaries, ...) is stored as

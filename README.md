@@ -1,6 +1,6 @@
 # obsidian-livesync-headless
 
-[![LiveSync Compatibility](https://img.shields.io/badge/LiveSync%20Compatibility-1.0.23-blue.svg)](https://github.com/vrtmrz/obsidian-livesync/releases/tag/1.0.23)
+[![LiveSync Compatibility](https://img.shields.io/badge/LiveSync%20Compatibility-1.0.52-blue.svg)](https://github.com/vrtmrz/obsidian-livesync/releases/tag/1.0.52)
 [![Commonlib](https://img.shields.io/badge/commonlib-0.1.21-blue.svg)](https://www.npmjs.com/package/@vrtmrz/livesync-commonlib)
 [![CouchDB Target](https://img.shields.io/badge/CouchDB%20Target-3.5.2-orange.svg)](https://couchdb.apache.org/)
 [![Node Version](https://img.shields.io/badge/Node.js-24%20LTS-green.svg)](https://nodejs.org/)
@@ -394,7 +394,7 @@ sudo systemctl enable --now obsidian-livesync
 
 | Component | Pinned Version | Purpose |
 |---|---|---|
-| **Self-hosted LiveSync** | `1.0.23` | De-facto protocol & database compatibility standard |
+| **Self-hosted LiveSync** | `1.0.52` | De-facto protocol & database compatibility standard |
 | **@vrtmrz/livesync-commonlib** | `0.1.21` exact | Chunking, E2EE V2 HKDF cryptography, obfuscation, serialization |
 | **PouchDB Protocol Packages** | `9.0.0` | Modular PouchDB adapters & change streams |
 | **Dependency Overrides** | `uuid: 11.1.1` | Pinned override on `pouchdb-core` and `pouchdb-utils` |
