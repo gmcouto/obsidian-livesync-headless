@@ -34,8 +34,8 @@ function detectSea(): boolean {
 export function getBuildIdentity(): BuildIdentity {
   return {
     name: 'obsidian-livesync-headless',
-    version: '0.7.0',
-    liveSyncCompatibility: '1.0.52',
+    version: '0.8.0',
+    liveSyncCompatibility: '1.0.57',
     commonlibVersion: '0.1.21',
     targetCouchDbVersion: '3.5.2',
     gitCommit: process.env.GIT_COMMIT || 'release',

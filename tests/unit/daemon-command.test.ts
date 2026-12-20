@@ -88,6 +88,112 @@ state:
     expect(CLI_HELP).toContain('--periodic-scan-sec');
     expect(CLI_HELP).toContain('--concurrency');
     expect(CLI_HELP).toContain('--debounce-ms');
+    expect(CLI_HELP).toContain('--ignore-offline-deletion-limit');
+  });
+
+  describe('offline deletion limit at startup (upstream 1.0.57, Commonlib #78)', () => {
+    const mockFetch: typeof globalThis.fetch = (() => {
+      // Lazy per-call mock: remote never has documents in these tests.
+      return (async (url: string) => {
+        if (String(url).includes('/_changes')) {
+          return {
+            ok: true,
+            status: 200,
+            body: new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.close();
+              },
+            }),
+          } as unknown as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ rows: [] }),
+        } as unknown as Response;
+      }) as typeof globalThis.fetch;
+    })();
+
+    async function seedTrackedFiles(count: number): Promise<void> {
+      const trackedFingerprint = computeFingerprint('http://127.0.0.1:5984', 'testdb');
+      const db = openDatabase(stateDbPath);
+      try {
+        const provenanceRepo = new ProvenanceRepository(db);
+        for (let i = 0; i < count; i++) {
+          provenanceRepo.saveProvenance({
+            path: `missing-${i}.md`,
+            remoteRevision: '1-r',
+            contentSha256: createHash('sha256').update(`m${i}`).digest('hex'),
+            observedMtime: 0,
+            remoteFingerprint: trackedFingerprint,
+            reflectedAt: new Date().toISOString(),
+          });
+        }
+      } finally {
+        db.close();
+      }
+    }
+
+    it('stops with exit code 1 when tracked-but-missing files exceed the limit', async () => {
+      await seedTrackedFiles(50);
+      // vault is empty -> 50 missing > limit 10
+
+      const stdoutLines: string[] = [];
+      const stderrLines: string[] = [];
+      const exitCode = await runDaemonCommand({
+        configPath,
+        write: false,
+        fetch: mockFetch,
+        stdout: (msg) => stdoutLines.push(msg),
+        stderr: (msg) => stderrLines.push(msg),
+        registerSignalHandlers: false,
+      });
+
+      expect(exitCode).toBe(EXIT_CODES.CONFIG_ERROR);
+      const stderrText = stderrLines.join('\n');
+      expect(stderrText).toContain('tracked files are missing from the vault');
+      expect(stderrText).toContain('limit 10 of 50');
+      expect(stderrText).toContain('--ignore-offline-deletion-limit');
+      expect(stderrText).toContain('- missing-0.md');
+    });
+
+    it('starts normally when missing files are at or below the limit', async () => {
+      await seedTrackedFiles(10);
+      // vault is empty -> 10 missing = limit 10 -> allowed
+
+      const exitCode = await runDaemonCommand({
+        configPath,
+        write: false,
+        fetch: mockFetch,
+        stdout: () => {},
+        stderr: () => {},
+        registerSignalHandlers: false,
+        onEngineReady: async (engine) => {
+          await engine.stop();
+        },
+      });
+
+      expect(exitCode).toBe(EXIT_CODES.SUCCESS);
+    });
+
+    it('continues when --ignore-offline-deletion-limit acknowledges the excess', async () => {
+      await seedTrackedFiles(50);
+
+      const exitCode = await runDaemonCommand({
+        configPath,
+        write: false,
+        fetch: mockFetch,
+        stdout: () => {},
+        stderr: () => {},
+        registerSignalHandlers: false,
+        ignoreOfflineDeletionLimit: true,
+        onEngineReady: async (engine) => {
+          await engine.stop();
+        },
+      });
+
+      expect(exitCode).toBe(EXIT_CODES.SUCCESS);
+    });
   });
 
   it('rejects --write mode with error when no active write grant exists', async () => {

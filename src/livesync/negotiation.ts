@@ -56,7 +56,8 @@ export const SupportedOptionalTweaks = [
  * `remoteFeatureCompatibility`). Each entry is the capability this client
  * understands and how it behaves when the remote uses it.
  *
- * Upstream compatibility (obsidian-livesync@1.0.52, commonlib 0.8.0):
+ * Upstream compatibility (obsidian-livesync@1.0.52–1.0.57, commonlib
+ * remote-feature generation 13 — unchanged through 1.0.57):
  * - `encrypted-internal-metadata-v1` — Hidden File Sync / Customisation Sync
  *   property documents may be E2EE-encrypted. Those are internal-metadata
  *   documents this client never materialises, so acknowledging is safe.
@@ -142,7 +143,9 @@ export function negotiateCompatibility(
     });
   }
 
-  // 1b. Remote feature gate (generation 13+ protocol, upstream commonlib 0.8.0).
+  // 1b. Remote feature gate (generation 13+ protocol, upstream commonlib
+  // remoteFeatureCompatibility — generation 13 with the same three feature
+  // identifiers through upstream 1.0.57).
   // A generation-13 version document may declare `used_features`; unknown
   // identifiers mean a client feature this release cannot interpret safely.
   // A malformed list is an invalid control document (upstream behaviour) and

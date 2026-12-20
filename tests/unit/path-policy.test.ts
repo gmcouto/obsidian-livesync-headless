@@ -38,6 +38,35 @@ describe('vault-relative path policy', () => {
     expect(isReservedOrIgnoredPath('folder/note.md')).toBe(false);
   });
 
+  it('excludes file:-scheme paths from the vault (upstream 1.0.54, Commonlib PR #244)', async () => {
+    const { isDisallowedVaultPathScheme } = await import('../../src/livesync/decode-adapter.js');
+    expect(isDisallowedVaultPathScheme('file:data/notes.md')).toBe(true);
+    expect(isDisallowedVaultPathScheme('FILE:C:/Windows/temp.txt')).toBe(true);
+    expect(isDisallowedVaultPathScheme('File:C:/Windows/temp.txt')).toBe(true);
+    expect(isDisallowedVaultPathScheme('file://home/user/note.md')).toBe(true);
+    expect(isDisallowedVaultPathScheme('notes/file-formats.md')).toBe(false);
+    expect(isDisallowedVaultPathScheme('profile.md')).toBe(false);
+
+    // Scheme paths never enter or leave the vault through path policy.
+    expect(isReservedOrIgnoredPath('file:data/notes.md')).toBe(true);
+    expect(isReservedOrIgnoredPath('FILE:C:/Windows/temp.txt')).toBe(true);
+    expect(isReservedOrIgnoredPath('notes/file-formats.md')).toBe(false);
+
+    // And pull decode reports them as IGNORED, not as failures.
+    const { decodeNoteLeaf } = await import('../../src/livesync/decode-adapter.js');
+    const decoded = await decodeNoteLeaf({
+      _id: 'note_file_test',
+      _rev: '1-abc',
+      type: 'plain',
+      path: 'file:data/notes.md',
+      children: [],
+    });
+    expect(decoded.ok).toBe(false);
+    if (!decoded.ok) {
+      expect(decoded.code).toBe('IGNORED');
+    }
+  });
+
   it('finds case-fold collision pairs when caseInsensitive is true', () => {
     const collisions = findCaseFoldCollisions(['A.md', 'a.md', 'Welcome.md'], true);
     expect(collisions).toEqual(

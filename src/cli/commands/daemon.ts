@@ -11,6 +11,9 @@ import { WriteGrantRepo } from '../../storage/write-grant-repo.js';
 import { ContinuousEngine } from '../../daemon/continuous-engine.js';
 import { ShutdownHandler } from '../../daemon/shutdown-handler.js';
 import { OutcomeCategory, EXIT_CODES } from '../../diagnostics/outcomes.js';
+import { assessOfflineDeletions } from '../../domain/offline-deletion-limit.js';
+import { VaultScanner } from '../../filesystem/vault-scanner.js';
+import { ProvenanceRepository } from '../../storage/provenance-repo.js';
 
 import { AutoArmCoordinator } from '../../domain/auto-arm.js';
 
@@ -29,6 +32,12 @@ export interface DaemonCommandOptions {
   drainTimeoutMs?: number;
   fetch?: typeof globalThis.fetch;
   onEngineReady?: (engine: ContinuousEngine, shutdownHandler: ShutdownHandler) => void;
+  /**
+   * Upstream compatibility (obsidian-livesync@1.0.57, Commonlib #78):
+   * acknowledge a start-up mass-deletion check failure for this run only.
+   * Keep out of unattended scripts and services (upstream guidance).
+   */
+  ignoreOfflineDeletionLimit?: boolean;
 }
 
 export function emitDaemonBanner(
@@ -88,6 +97,57 @@ export async function runDaemonCommand(options: DaemonCommandOptions): Promise<n
   const databaseName = config.remote.database;
   const vaultRoot = config.resolvedVaultPath;
   const statePath = config.resolvedStatePath;
+
+  // Upstream compatibility (obsidian-livesync@1.0.57, Commonlib #78 /
+  // upstream PR #1428): stop before recording a large number of deletions at
+  // start-up. When too many tracked files are missing from the local vault,
+  // the vault may only be partly available (a restore in progress, an
+  // unmounted share); treating that as mass deletion would propagate it to
+  // the remote. Fails closed with exit code 1 unless the operator explicitly
+  // acknowledges with --ignore-offline-deletion-limit.
+  if (!options.ignoreOfflineDeletionLimit) {
+    // Tracked (provenance) paths; an unreadable or missing state database
+    // means there is nothing tracked yet, which is the existing EMPTY_STATE
+    // case handled downstream.
+    const tracked = new Set<string>();
+    try {
+      const stateDb = openDatabase(statePath);
+      try {
+        const provenanceRepo = new ProvenanceRepository(stateDb);
+        for (const trackedPath of provenanceRepo.getAllAsMap().keys()) {
+          tracked.add(trackedPath);
+        }
+      } finally {
+        stateDb.close();
+      }
+    } catch {
+      // No readable state: nothing tracked, guard vacuously satisfied.
+    }
+
+    if (tracked.size > 0) {
+      // Fail closed: if the vault scan itself fails (unreadable files), the
+      // error propagates and the daemon does not start — the vault cannot be
+      // proven complete, so deletions must not be recorded.
+      const scanned = await new VaultScanner().scanVault(vaultRoot);
+      const check = assessOfflineDeletions([...tracked], new Set(scanned.keys()));
+      if (check.exceeded) {
+        const sample = check.sample.map((p) => `         - ${p}`).join('\n');
+        writeStderr(
+          `ERROR: ${check.missingCount} tracked files are missing from the vault at start-up ` +
+            `(limit ${check.limit} of ${check.trackedCount} tracked files).\n` +
+            `       The vault may be only partly available; stopping before recording deletions.\n` +
+            `       First missing paths:\n${sample}\n\n` +
+            `       If a backup is still being restored or a shared folder is unavailable,\n` +
+            `       keep this client stopped until the vault is complete.\n` +
+            `       If the files were deleted on purpose, run once with\n` +
+            `         --ignore-offline-deletion-limit\n` +
+            `       to record the deletions. Keep that option out of unattended scripts.\n`
+        );
+        return EXIT_CODES.CONFIG_ERROR;
+      }
+    }
+  }
+
   const credentials =
     config.remote.username || config.resolvedSecrets.remotePassword
       ? { username: config.remote.username, password: config.resolvedSecrets.remotePassword }

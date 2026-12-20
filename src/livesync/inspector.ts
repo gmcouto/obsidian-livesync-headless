@@ -20,7 +20,8 @@ export interface RemoteProbeResult {
     readonly _rev: string;
     readonly version: number;
     /**
-     * Upstream compatibility (obsidian-livesync@1.0.52, commonlib 0.8.0):
+     * Upstream compatibility (obsidian-livesync@1.0.52–1.0.57, commonlib
+     * remote-feature generation 13):
      * generation-13+ version documents may declare the feature identifiers in
      * use on the remote. Absent on generation ≤ 12 databases.
      */

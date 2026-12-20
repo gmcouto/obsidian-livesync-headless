@@ -42,6 +42,7 @@ export interface CliOptions {
   config?: string;
   json: boolean;
   dryRun: boolean;
+  ignoreOfflineDeletionLimit: boolean;
   revoke: boolean;
   write: boolean;
   autoArm: boolean;
@@ -77,12 +78,14 @@ Options:
       --debounce-ms <n>       Local filesystem watcher debounce window in ms (default: 300)
       --json                  Output structured JSON Lines report
       --dry-run               Preview synchronization actions without mutation
+      --ignore-offline-deletion-limit
+                              daemon: record start-up mass deletions once, despite exceeding the limit
       --revoke                Revoke active write grant for the vault (arm command)
   -h, --help                  Show help and usage information
   -v, --version               Show version and compatibility information
 `;
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.8.0';
 
 export function parseCliArgs(args: string[] = process.argv.slice(2)): {
   command?: string;
@@ -120,6 +123,10 @@ export function parseCliArgs(args: string[] = process.argv.slice(2)): {
         type: 'boolean',
         default: false,
       },
+      'ignore-offline-deletion-limit': {
+        type: 'boolean',
+        default: false,
+      },
       revoke: {
         type: 'boolean',
         default: false,
@@ -151,6 +158,7 @@ export function parseCliArgs(args: string[] = process.argv.slice(2)): {
       debounceMs: values['debounce-ms'] ? parseInt(values['debounce-ms'], 10) : undefined,
       json: values.json ?? false,
       dryRun: values['dry-run'] ?? false,
+      ignoreOfflineDeletionLimit: values['ignore-offline-deletion-limit'] ?? false,
       revoke: values.revoke ?? false,
       help: values.help ?? false,
       version: values.version ?? false,
@@ -207,6 +215,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<numb
         concurrency: parsed.options.concurrency,
         debounceMs: parsed.options.debounceMs,
         json: parsed.options.json,
+        ignoreOfflineDeletionLimit: parsed.options.ignoreOfflineDeletionLimit,
       });
     }
 

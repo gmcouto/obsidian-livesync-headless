@@ -1,6 +1,7 @@
 import {
   validateStoragePath,
   shouldBeIgnored,
+  isDisallowedVaultPathScheme,
   FlagFilesOriginal,
   FlagFilesHumanReadable,
 } from '../livesync/decode-adapter.js';
@@ -15,6 +16,11 @@ export function assertSafeVaultRelativePath(storagePath: string): string {
 }
 
 export function isReservedOrIgnoredPath(storagePath: string): boolean {
+  // Upstream compatibility (obsidian-livesync@1.0.54, Commonlib PR #244):
+  // `file:`-scheme paths never enter or leave the Vault through this client.
+  if (isDisallowedVaultPathScheme(storagePath)) {
+    return true;
+  }
   if (shouldBeIgnored(storagePath)) {
     return true;
   }

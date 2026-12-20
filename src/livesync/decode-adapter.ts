@@ -33,6 +33,22 @@ export { validateStoragePath, shouldBeIgnored, FlagFilesOriginal, FlagFilesHuman
 const ENCRYPTED_META_PREFIX = '/\\:';
 const ENCRYPT_OLD_HEADER = '%';
 
+// Upstream compatibility (obsidian-livesync@1.0.54, Commonlib PR #244):
+// documents edited outside the Vault can be stored as `file:` records and
+// would otherwise materialise outside the vault root on pull. Upstream added
+// `isDisallowedVaultPathScheme` (`/^file:/i`) to commonlib after our pinned
+// 0.1.21 release; replicate that predicate here until the pin moves.
+const DISALLOWED_VAULT_PATH_SCHEME = /^file:/i;
+
+/**
+ * Upstream compatibility (obsidian-livesync@1.0.54, Commonlib PR #244):
+ * paths beginning with the `file:` URI scheme (any casing, including Windows
+ * forms such as `file:C:/…`) are excluded from Vault file operations.
+ */
+export function isDisallowedVaultPathScheme(path: string): boolean {
+  return DISALLOWED_VAULT_PATH_SCHEME.test(path);
+}
+
 export type DocumentIdClass = 'chunk' | 'obfuscated-note' | 'note';
 
 export interface DecodeSuccess {
@@ -434,6 +450,18 @@ export async function decodeNoteLeaf(
       code: 'MISSING_PATH',
       message: `Document '${doc._id}' is missing a vault path`,
       id: doc._id,
+    };
+  }
+
+  // Upstream compatibility (obsidian-livesync@1.0.54, Commonlib PR #244):
+  // skip records whose decoded path uses a disallowed URI scheme (`file:`).
+  if (isDisallowedVaultPathScheme(path)) {
+    return {
+      ok: false,
+      code: 'IGNORED',
+      message: `Path '${path}' uses a URI scheme excluded from Vault file operations`,
+      id: doc._id,
+      path,
     };
   }
 
